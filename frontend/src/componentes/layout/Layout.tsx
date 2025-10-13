@@ -3,6 +3,8 @@ import { Link, Outlet, useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../contexto/AuthContext';
 import { useTheme } from '../../contexto/ThemeContext';
 import Boton from '../ui/Boton';
+import { /*...,*/ Building2, Tag, MapPin, CircleDollarSign } from 'lucide-react';
+
 import { 
     LayoutDashboard, Briefcase, Users, Building, FileText, Landmark, KeyRound, 
     LogOut, ChevronLeft, ChevronRight, Sun, Moon, Droplets, 
@@ -10,11 +12,14 @@ import {
 
 const navLinks = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/cargos", label: "Cargos", icon: Briefcase },
+  { href: "/activos-fijos", label: "Activos Fijos", icon: Landmark },
   { href: "/empleados", label: "Empleados", icon: Users },
   { href: "/departamentos", label: "Departamentos", icon: Building },
-  { href: "/activos-fijos", label: "Activos Fijos", icon: Landmark },
+  { href: "/cargos", label: "Cargos", icon: Briefcase },
+  { href: "/proveedores", label: "Proveedores", icon: Building2 },
+  { href: "/categorias-activos", label: "Categorías", icon: Tag },
   { href: "/presupuestos", label: "Presupuestos", icon: FileText },
+  { href: "/ubicaciones", label: "Ubicaciones", icon: MapPin },
   { href: "/roles", label: "Roles y Permisos", icon: KeyRound },
 ];
 
