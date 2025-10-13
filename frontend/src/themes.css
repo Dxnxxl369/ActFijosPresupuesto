@@ -1,0 +1,48 @@
+/* src/theme.css */
+
+/*
+  Este es el núcleo del sistema de temas. Definimos variables CSS para cada color.
+  Luego, aplicamos diferentes valores a estas variables según el tema activo.
+*/
+
+:root {
+  /* Tema Claro (por defecto) */
+  --color-bg-primary: #FFFFFF; /* Fondo principal (blanco) */
+  --color-bg-secondary: #F3F4F6; /* Fondo secundario (gris claro) */
+  --color-sidebar-bg: #111827; /* Fondo del sidebar (gris oscuro) */
+  --color-sidebar-text: #D1D5DB; /* Texto del sidebar */
+  --color-sidebar-hover-bg: #374151; /* Hover en sidebar */
+  --color-sidebar-active-bg: #0052CC; /* Enlace activo en sidebar */
+  --color-text-primary: #1F2937; /* Texto principal (casi negro) */
+  --color-text-secondary: #6B7280; /* Texto secundario (gris) */
+  --color-border: #E5E7EB; /* Bordes */
+  --color-primary: #0065FF; /* Color de acento principal (azul) */
+}
+
+.theme-dark {
+  /* Tema Oscuro */
+  --color-bg-primary: #111827; /* Fondo principal (gris oscuro) */
+  --color-bg-secondary: #1F2937; /* Fondo secundario (gris más claro) */
+  --color-sidebar-bg: #1F2937;
+  --color-sidebar-text: #D1D5DB;
+  --color-sidebar-hover-bg: #374151;
+  --color-sidebar-active-bg: #0065FF;
+  --color-text-primary: #F9FAFB; /* Texto principal (casi blanco) */
+  --color-text-secondary: #9CA3AF; /* Texto secundario (gris claro) */
+  --color-border: #374151; /* Bordes más claros */
+  --color-primary: #3B82F6; /* Azul un poco más brillante */
+}
+
+/* Puedes añadir más temas aquí, como .theme-blue, .theme-green, etc. */
+.theme-ocean {
+  --color-bg-primary: #F0F9FF;
+  --color-bg-secondary: #E0F2FE;
+  --color-sidebar-bg: #0C4A6E;
+  --color-sidebar-text: #E0F2FE;
+  --color-sidebar-hover-bg: #075985;
+  --color-sidebar-active-bg: #0284C7;
+  --color-text-primary: #075985;
+  --color-text-secondary: #38BDF8;
+  --color-border: #BAE6FD;
+  --color-primary: #0EA5E9;
+}

@@ -1,12 +1,13 @@
+# backend/api/views.py
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
+from rest_framework.permissions import IsAuthenticated, BasePermission
 
 from django.db import transaction
 from django.db.models import Q
 
-from .permissions import TienePermisoRequerido
-
+# Importa tus modelos
 from .models import (
     Empresa, Departamento, Permisos, Roles, Cargo, Empleado, Proveedor,
     Estado, CategoriaActivo, Ubicacion, ActivoFijo, Inventario,
@@ -15,91 +16,112 @@ from .models import (
     TipoDepreciacion, DepreciacionActivos, Divisas, DisposicionActivos, Impuestos
 )
 
+# Importa tus serializadores
 from .serializers import (
     EmpresaSerializer, DepartamentoSerializer, PermisosSerializer, RolesSerializer,
-    CargoSerializer, EmpleadoSerializer, ProveedorSerializer, DivisasSerializer,
-    EstadoSerializer, CategoriaActivoSerializer, UbicacionSerializer, ActivoFijoSerializer,
+    CargoSerializer, ProveedorSerializer, DivisasSerializer,
+    EstadoSerializer, CategoriaActivoSerializer, UbicacionSerializer,
     InventarioSerializer, MovimientosInventarioSerializer, PresupuestoSerializer,
-    DetallePresupuestoSerializer, ContratosProveedoresSerializer, AuditoriaSerializer,
-    ReporteSerializer, RevalorizacionActivosSerializer, TipoDepreciacionSerializer,
+    ContratosProveedoresSerializer, AuditoriaSerializer,
+    ReporteSerializer, TipoDepreciacionSerializer,
     DepreciacionActivosSerializer, DisposicionActivosSerializer, ImpuestosSerializer,
-	EmpleadoReadSerializer, EmpleadoWriteSerializer,
+    EmpleadoReadSerializer, EmpleadoWriteSerializer,
     ActivoFijoReadSerializer, ActivoFijoWriteSerializer,
     DetallePresupuestoReadSerializer, DetallePresupuestoWriteSerializer,
-    RevalorizacionActivosReadSerializer, RevalorizacionActivosWriteSerializer,
+    RevalorizacionActivosReadSerializer, RevalorizacionActivosWriteSerializer
 )
 
-class EmpresaViewSet(viewsets.ModelViewSet):
-    queryset = Empresa.objects.all()
-    serializer_class = EmpresaSerializer
+# --- Permiso Personalizado para verificar que el usuario pertenece a una empresa ---
+class IsInSameEmpresa(BasePermission):
+    """
+    Permiso para permitir el acceso solo a usuarios que pertenecen a una empresa.
+    Los superusuarios no tienen perfil de empleado, por lo que no pueden acceder a estas vistas.
+    """
+    def has_permission(self, request, view):
+        # hasattr verifica si el usuario tiene el atributo 'empleado'
+        return hasattr(request.user, 'empleado')
 
-class DepartamentoViewSet(viewsets.ModelViewSet):
+# ===================================================================
+# BASE VIEWSET PARA MULTITENANCY
+# ===================================================================
+class TenantAwareViewSet(viewsets.ModelViewSet):
+    """
+    Un ViewSet base que automáticamente filtra los querysets por la empresa
+    del usuario logueado y asigna la empresa al crear objetos.
+    """
+    permission_classes = [IsAuthenticated, IsInSameEmpresa] # Asegura que el usuario esté logueado y tenga una empresa asignada
+
+    def get_queryset(self):
+        # Filtra el queryset base para devolver solo objetos de la empresa del usuario
+        empresa_usuario = self.request.user.empleado.empresa
+        return self.queryset.filter(empresa=empresa_usuario)
+
+    def perform_create(self, serializer):
+        # Asigna automáticamente la empresa del usuario al crear un nuevo objeto
+        empresa_usuario = self.request.user.empleado.empresa
+        serializer.save(empresa=empresa_usuario)
+
+# ===================================================================
+# VIEWSETS DE LA APLICACIÓN
+# ===================================================================
+
+# Empresa no debe ser gestionado por usuarios normales, solo por el Superusuario en /admin/
+# Por eso no creamos un ViewSet para él.
+
+class DepartamentoViewSet(TenantAwareViewSet):
     queryset = Departamento.objects.all()
     serializer_class = DepartamentoSerializer
 
-class PermisosViewSet(viewsets.ModelViewSet):
+class RolesViewSet(TenantAwareViewSet):
+    queryset = Roles.objects.all()
+    serializer_class = RolesSerializer
+
+class CargoViewSet(TenantAwareViewSet):
+    queryset = Cargo.objects.all()
+    serializer_class = CargoSerializer
+    
+class EmpleadoViewSet(TenantAwareViewSet):
+    queryset = Empleado.objects.all()
+
+    def get_serializer_class(self):
+        if self.action in ['create', 'update', 'partial_update']:
+            return EmpleadoWriteSerializer
+        return EmpleadoReadSerializer
+
+# Permisos es global, no necesita ser TenantAware
+class PermisosViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Los permisos son de solo lectura para todos, gestionados por el superusuario.
+    """
+    permission_classes = [IsAuthenticated]
     queryset = Permisos.objects.all()
     serializer_class = PermisosSerializer
 
-class RolesViewSet(viewsets.ModelViewSet):
-    queryset = Roles.objects.all()
-    serializer_class = RolesSerializer
-    permission_classes = [TienePermisoRequerido]
-    # Mapa que define qué permiso se necesita para cada acción de escritura
-    permiso_requerido_map = {
-        'create': 'gestionar_roles_permisos',
-        'update': 'gestionar_roles_permisos',
-        'partial_update': 'gestionar_roles_permisos',
-        'destroy': 'gestionar_roles_permisos',
-    }
-# Puedes añadir permission_classes = [TienePermisoRequerido] a 
-# cualquier ViewSet que necesites proteger de esta forma 
-# (por ejemplo, PermisosViewSet, DepartamentoViewSet, CargoViewSet, etc.).
-
-class CargoViewSet(viewsets.ModelViewSet):
-    queryset = Cargo.objects.all()
-    serializer_class = CargoSerializer
-
-class DivisasViewSet(viewsets.ModelViewSet):
-    queryset = Divisas.objects.all()
-    serializer_class = DivisasSerializer
-
-class ProveedorViewSet(viewsets.ModelViewSet):
-    serializer_class = ProveedorSerializer
+class ProveedorViewSet(TenantAwareViewSet):
     queryset = Proveedor.objects.all()
-
+    serializer_class = ProveedorSerializer
+    
+    # La lógica para filtrar por activos/inactivos ya funciona con el get_queryset base
     def get_queryset(self):
-        """
-        Filtra para mostrar solo los proveedores activos en la lista principal.
-        """
-        return Proveedor.objects.filter(estado='activo')
+        # Llamamos al método del padre para obtener el queryset filtrado por empresa
+        queryset = super().get_queryset()
+        
+        # Filtramos adicionalmente por estado activo
+        return queryset.filter(estado='activo')
 
     def perform_destroy(self, instance):
-        """
-        En lugar de borrar el objeto de la base de datos,
-        simplemente cambia su estado a 'inactivo'.
-        """
         instance.estado = 'inactivo'
         instance.save()
 
-    # --- ACCIÓN NUEVA: LISTAR INACTIVOS ---
     @action(detail=False, methods=['get'])
     def inactivos(self, request):
-        """
-        Devuelve una lista de todos los proveedores con estado 'inactivo'.
-        Se accede a través de la URL: /api/proveedores/inactivos/
-        """
-        proveedores_inactivos = Proveedor.objects.filter(estado='inactivo')
+        empresa_usuario = request.user.empleado.empresa
+        proveedores_inactivos = Proveedor.objects.filter(empresa=empresa_usuario, estado='inactivo')
         serializer = self.get_serializer(proveedores_inactivos, many=True)
         return Response(serializer.data)
 
-    # --- ACCIÓN NUEVA: REACTIVAR ---
     @action(detail=True, methods=['post'])
     def reactivar(self, request, pk=None):
-        """
-        Cambia el estado de un proveedor específico de 'inactivo' a 'activo'.
-        Se accede a través de la URL: /api/proveedores/{id}/reactivar/
-        """
         proveedor = self.get_object()
         if proveedor.estado == 'inactivo':
             proveedor.estado = 'activo'
@@ -108,115 +130,65 @@ class ProveedorViewSet(viewsets.ModelViewSet):
         else:
             return Response({'status': 'el proveedor ya estaba activo'}, status=status.HTTP_400_BAD_REQUEST)
 
-class EmpleadoViewSet(viewsets.ModelViewSet):
-    permission_classes = [TienePermisoRequerido]
-    permiso_requerido_map = {
-        'create': 'crear_empleado',
-        'update': 'editar_empleado',
-        'partial_update': 'editar_empleado',
-        'destroy': 'eliminar_empleado',
-    }
 
-    def get_serializer_class(self):
-        """
-        Determina qué serializer usar basado en la acción (lectura o escritura).
-        """
-        if self.action in ['create', 'update', 'partial_update']:
-            return EmpleadoWriteSerializer
-        return EmpleadoReadSerializer
+# Y así sucesivamente para todos los ViewSets...
+# Heredas de TenantAwareViewSet y Django REST Framework se encarga del resto.
 
-    def get_queryset(self):
-        queryset = Empleado.objects.all()
-        termino_busqueda = self.request.query_params.get('buscar', None)
-        if termino_busqueda:
-            queryset = queryset.filter(
-                Q(ci__icontains=termino_busqueda) |
-                Q(usuario__first_name__icontains=termino_busqueda) |
-                Q(apellido_p__icontains=termino_busqueda) |
-                Q(apellido_m__icontains=termino_busqueda)
-            )
-        return queryset
-
-class EstadoViewSet(viewsets.ModelViewSet):
+class EstadoViewSet(TenantAwareViewSet):
     queryset = Estado.objects.all()
     serializer_class = EstadoSerializer
 
-class CategoriaActivoViewSet(viewsets.ModelViewSet):
+class CategoriaActivoViewSet(TenantAwareViewSet):
     queryset = CategoriaActivo.objects.all()
     serializer_class = CategoriaActivoSerializer
 
-class UbicacionViewSet(viewsets.ModelViewSet):
+class UbicacionViewSet(TenantAwareViewSet):
     queryset = Ubicacion.objects.all()
     serializer_class = UbicacionSerializer
 
-class ActivoFijoViewSet(viewsets.ModelViewSet):
-    """
-    Gestiona los Activos Fijos del sistema.
-    Utiliza serializers y querysets dinámicos para máxima flexibilidad.
-    """
-    # (Si tienes alguna clase de permisos aquí, déjala como está)
-    # permission_classes = [IsAuthenticated, ...]
-
-    def get_queryset(self):
-        """
-        Define dinámicamente el conjunto de datos que el ViewSet manejará.
-        Este método es más flexible y permite añadir lógica de filtrado en el futuro.
-        """
-        return ActivoFijo.objects.all()
-
+class ActivoFijoViewSet(TenantAwareViewSet):
+    queryset = ActivoFijo.objects.all()
     def get_serializer_class(self):
-        """
-        Este método es la clave. Determina qué serializer usar
-        basado en la acción que se está realizando (GET, POST, PUT).
-        """
-        # Si la acción es crear, actualizar o actualizar parcialmente...
         if self.action in ['create', 'update', 'partial_update']:
-            # ...usa el serializer diseñado para escribir (que acepta IDs).
             return ActivoFijoWriteSerializer
-        
-        # Para cualquier otra acción (como 'list' o 'retrieve')...
-        # ...usa el serializer diseñado para leer (que muestra los detalles con depth=1).
         return ActivoFijoReadSerializer
 
-class InventarioViewSet(viewsets.ModelViewSet):
-    queryset = Inventario.objects.all()
-    serializer_class = InventarioSerializer
-
-class MovimientosInventarioViewSet(viewsets.ModelViewSet):
-    queryset = MovimientosInventario.objects.all()
-    serializer_class = MovimientosInventarioSerializer
-
-class PresupuestoViewSet(viewsets.ModelViewSet):
-    """
-    Gestiona los Presupuestos. Usa un serializer que anida los detalles.
-    """
+class PresupuestoViewSet(TenantAwareViewSet):
     queryset = Presupuesto.objects.all()
     serializer_class = PresupuestoSerializer
 
-class DetallePresupuestoViewSet(viewsets.ModelViewSet):
+class DetallePresupuestoViewSet(TenantAwareViewSet):
     queryset = DetallePresupuesto.objects.all()
-
     def get_serializer_class(self):
         if self.action in ['create', 'update', 'partial_update']:
             return DetallePresupuestoWriteSerializer
         return DetallePresupuestoReadSerializer
 
-class ContratosProveedoresViewSet(viewsets.ModelViewSet):
+class InventarioViewSet(TenantAwareViewSet):
+    queryset = Inventario.objects.all()
+    serializer_class = InventarioSerializer
+
+class MovimientosInventarioViewSet(TenantAwareViewSet):
+    queryset = MovimientosInventario.objects.all()
+    serializer_class = MovimientosInventarioSerializer
+
+class ContratosProveedoresViewSet(TenantAwareViewSet):
     queryset = ContratosProveedores.objects.all()
     serializer_class = ContratosProveedoresSerializer
 
-class AuditoriaViewSet(viewsets.ModelViewSet):
+class AuditoriaViewSet(TenantAwareViewSet):
+    """
+    Las auditorías son sensibles. Por ahora, se filtran por empresa.
+    En el futuro, podrías añadir permisos más específicos.
+    """
     queryset = Auditoria.objects.all()
     serializer_class = AuditoriaSerializer
 
-class ReporteViewSet(viewsets.ModelViewSet):
+class ReporteViewSet(TenantAwareViewSet):
     queryset = Reporte.objects.all()
     serializer_class = ReporteSerializer
 
-class RevalorizacionActivosViewSet(viewsets.ModelViewSet):
-    """
-    Gestiona las revalorizaciones y actualiza el activo correspondiente en una transacción.
-    """
+class RevalorizacionActivosViewSet(TenantAwareViewSet):
     queryset = RevalorizacionActivos.objects.all()
 
     def get_serializer_class(self):
@@ -226,45 +198,44 @@ class RevalorizacionActivosViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         """
-        Sobrescribe el método de creación para realizar una transacción atómica:
-        1. Guarda el registro de la revalorización.
-        2. Actualiza el valor_actual del ActivoFijo asociado.
+        Sobrescribe el método de creación para realizar una transacción atómica.
+        Primero, se asigna la empresa usando la lógica del padre.
         """
         try:
             with transaction.atomic():
-                # Primero, guardamos el registro histórico de la revalorización
-                revalorizacion = serializer.save()
-
-                # Obtenemos el activo fijo relacionado
+                # Llama al perform_create del padre (TenantAwareViewSet)
+                # Esto guarda el objeto y le asigna la empresa correcta.
+                super().perform_create(serializer)
+                
+                # 'serializer.instance' ahora es el objeto RevalorizacionActivos recién creado
+                revalorizacion = serializer.instance
                 activo = revalorizacion.activo_fijo
 
-                # Actualizamos el valor del activo con el nuevo valor del registro de revalorización
+                # Actualizamos el valor del activo
                 activo.valor_actual = revalorizacion.nuevo_valor
-                
-                # ¡Esta es la línea clave que guarda el cambio en el ActivoFijo!
                 activo.save()
 
-                # (Opcional) Puedes añadir un print para verificar en la consola de Django
-                print(f"Activo '{activo.nombre}' (ID: {activo.id}) actualizado. Nuevo valor: {activo.valor_actual}")
-
         except Exception as e:
-            # Si algo falla, la transacción se revierte y nada se guarda.
+            # Si algo falla, la transacción se revierte.
             print(f"Error en la transacción de revalorización: {e}")
-            # Esto ayudará a levantar un error más claro si algo sale mal.
             raise
 
-class TipoDepreciacionViewSet(viewsets.ModelViewSet):
+class TipoDepreciacionViewSet(TenantAwareViewSet):
     queryset = TipoDepreciacion.objects.all()
     serializer_class = TipoDepreciacionSerializer
 
-class DepreciacionActivosViewSet(viewsets.ModelViewSet):
+class DepreciacionActivosViewSet(TenantAwareViewSet):
     queryset = DepreciacionActivos.objects.all()
     serializer_class = DepreciacionActivosSerializer
 
-class DisposicionActivosViewSet(viewsets.ModelViewSet):
+class DivisasViewSet(TenantAwareViewSet):
+    queryset = Divisas.objects.all()
+    serializer_class = DivisasSerializer
+
+class DisposicionActivosViewSet(TenantAwareViewSet):
     queryset = DisposicionActivos.objects.all()
     serializer_class = DisposicionActivosSerializer
 
-class ImpuestosViewSet(viewsets.ModelViewSet):
+class ImpuestosViewSet(TenantAwareViewSet):
     queryset = Impuestos.objects.all()
     serializer_class = ImpuestosSerializer

@@ -1,5 +1,9 @@
+# backend/api/serializers.py
+
 from rest_framework import serializers
 from django.contrib.auth.models import User
+from django.db import transaction
+
 from .models import (
     Empresa, Departamento, Permisos, Roles, Cargo, Empleado, Proveedor,
     Estado, CategoriaActivo, Ubicacion, ActivoFijo, Inventario,
@@ -8,297 +12,250 @@ from .models import (
     TipoDepreciacion, DepreciacionActivos, Divisas, DisposicionActivos, Impuestos
 )
 
-# Serializer para el modelo User de Django
+# ===================================================================
+# SERIALIZERS BASE Y GLOBALES
+# ===================================================================
+
 class UsuarioSerializer(serializers.ModelSerializer):
+    """Serializer para el modelo User de Django (solo lectura)."""
     class Meta:
         model = User
         fields = ['id', 'username', 'first_name', 'last_name', 'email']
 
-# --- Serializers con CRUD completo requerido ---
-
 class EmpresaSerializer(serializers.ModelSerializer):
+    """Serializer para el modelo Tenant (Empresa)."""
     class Meta:
         model = Empresa
         fields = '__all__'
+
+class PermisosSerializer(serializers.ModelSerializer):
+    """Serializer para los Permisos (globales y de solo lectura)."""
+    class Meta:
+        model = Permisos
+        fields = '__all__'
+
+# ===================================================================
+# SERIALIZERS PARA GESTIÓN DE USUARIOS (POR EMPRESA)
+# ===================================================================
 
 class DepartamentoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Departamento
         fields = '__all__'
-
-class PermisosSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Permisos
-        fields = '__all__'
+        read_only_fields = ('empresa',)
 
 class RolesSerializer(serializers.ModelSerializer):
+    permisos = PermisosSerializer(many=True, read_only=True)
+    permisos_ids = serializers.PrimaryKeyRelatedField(
+        many=True, write_only=True, queryset=Permisos.objects.all(), source='permisos'
+    )
     class Meta:
         model = Roles
         fields = '__all__'
-        depth = 1 # Muestra los detalles de los permisos anidados
+        read_only_fields = ('empresa',)
 
 class CargoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Cargo
         fields = '__all__'
-        
-class DivisasSerializer(serializers.ModelSerializer):
+        read_only_fields = ('empresa',)
+
+# --- Serializers de Lectura/Escritura para Empleado ---
+
+class EmpleadoWriteSerializer(serializers.ModelSerializer):
+    """Serializer para CREAR y ACTUALIZAR empleados. Acepta IDs."""
+    usuario_username = serializers.CharField(write_only=True, source='usuario.username')
+    usuario_password = serializers.CharField(write_only=True, required=False, style={'input_type': 'password'})
+    usuario_first_name = serializers.CharField(write_only=True, source='usuario.first_name')
+    usuario_email = serializers.EmailField(write_only=True, source='usuario.email')
+
     class Meta:
-        model = Divisas
+        model = Empleado
+        fields = (
+            'id', 'ci', 'apellido_p', 'apellido_m', 'direccion', 'telefono', 'sueldo',
+            'id_cargo', 'id_departamento', 'roles',
+            'usuario_username', 'usuario_password', 'usuario_first_name', 'usuario_email'
+        )
+        read_only_fields = ('empresa',)
+
+    def create(self, validated_data):
+        user_data = validated_data.pop('usuario')
+        roles_data = validated_data.pop('roles')
+        
+        user = User.objects.create_user(
+            username=user_data['username'],
+            email=user_data['email'],
+            first_name=user_data['first_name'],
+            password=user_data.get('password') # Password es opcional aquí, pero create_user lo necesita
+        )
+        user.last_name = validated_data.get('apellido_p', '')
+        user.save()
+        
+        empleado = Empleado.objects.create(usuario=user, **validated_data)
+        empleado.roles.set(roles_data)
+        return empleado
+
+    def update(self, instance, validated_data):
+        # Actualiza datos del usuario si se proporcionan
+        if 'usuario' in validated_data:
+            user_data = validated_data.pop('usuario')
+            user = instance.usuario
+            user.first_name = user_data.get('first_name', user.first_name)
+            user.email = user_data.get('email', user.email)
+            if user_data.get('password'):
+                user.set_password(user_data['password'])
+            user.save()
+
+        # Actualiza el resto de los campos del empleado
+        return super().update(instance, validated_data)
+
+class EmpleadoReadSerializer(serializers.ModelSerializer):
+    """Serializer para LEER empleados. Muestra objetos anidados."""
+    usuario = UsuarioSerializer(read_only=True)
+    class Meta:
+        model = Empleado
         fields = '__all__'
+        depth = 1 # Muestra detalles completos de objetos relacionados
+
+# ===================================================================
+# SERIALIZERS PARA ACTIVOS FIJOS Y PRESUPUESTO (POR EMPRESA)
+# ===================================================================
 
 class ProveedorSerializer(serializers.ModelSerializer):
     class Meta:
         model = Proveedor
         fields = '__all__'
-
-class EmpleadoSerializer(serializers.ModelSerializer):
-    usuario = UsuarioSerializer(read_only=True)
-    username = serializers.CharField(write_only=True)
-    password = serializers.CharField(write_only=True, style={'input_type': 'password'})
-    first_name = serializers.CharField(write_only=True)
-    email = serializers.EmailField(write_only=True)
-
-    class Meta:
-        model = Empleado
-        fields = [
-            'id', 'usuario', 'ci', 'apellido_p', 'apellido_m', 'direccion', 
-            'telefono', 'empresa', 'departamento', 'cargo', 'rol', 
-            'username', 'password', 'first_name', 'email'
-        ]
-        depth = 1 # Muestra detalles de Empresa, Departamento, Cargo y Rol
-
-    def create(self, validated_data):
-        username = validated_data.pop('username')
-        password = validated_data.pop('password')
-        first_name = validated_data.pop('first_name')
-        email = validated_data.pop('email')
-        
-        user = User.objects.create_user(
-            username=username, password=password, first_name=first_name,
-            email=email, last_name=validated_data.get('apellido_p', '')
-        )
-        
-        empleado = Empleado.objects.create(usuario=user, **validated_data)
-        return empleado
-
-# ... (todas las otras importaciones y serializers se mantienen igual) ...
-
-class EmpleadoWriteSerializer(serializers.ModelSerializer):
-    """
-    Serializer para CREAR y ACTUALIZAR empleados.
-    Acepta IDs para las relaciones.
-    """
-    username = serializers.CharField(write_only=True)
-    # <-- CAMBIO 1: La contraseña ya no es requerida por defecto
-    password = serializers.CharField(write_only=True, required=False, allow_blank=True, style={'input_type': 'password'})
-    first_name = serializers.CharField(write_only=True)
-    email = serializers.EmailField(write_only=True)
-
-    empresa = serializers.PrimaryKeyRelatedField(queryset=Empresa.objects.all())
-    departamento = serializers.PrimaryKeyRelatedField(queryset=Departamento.objects.all())
-    cargo = serializers.PrimaryKeyRelatedField(queryset=Cargo.objects.all())
-    rol = serializers.PrimaryKeyRelatedField(queryset=Roles.objects.all())
-
-    class Meta:
-        model = Empleado
-        fields = [
-            'id', 'ci', 'apellido_p', 'apellido_m', 'direccion', 'telefono',
-            'empresa', 'departamento', 'cargo', 'rol',
-            'username', 'password', 'first_name', 'email'
-        ]
-
-    def create(self, validated_data):
-        # La lógica de creación se mantiene igual
-        username = validated_data.pop('username')
-        password = validated_data.pop('password')
-        first_name = validated_data.pop('first_name')
-        email = validated_data.pop('email')
-
-        user = User.objects.create_user(
-            username=username, password=password, first_name=first_name,
-            email=email, last_name=validated_data.get('apellido_p', '')
-        )
-        
-        empleado = Empleado.objects.create(usuario=user, **validated_data)
-        return empleado
-
-    # <-- CAMBIO 2: Añadimos una lógica de actualización personalizada -->
-    def update(self, instance, validated_data):
-        # Actualizamos los datos del modelo User por separado, si vienen
-        user_data = {}
-        if 'first_name' in validated_data:
-            user_data['first_name'] = validated_data.pop('first_name')
-        if 'email' in validated_data:
-            user_data['email'] = validated_data.pop('email')
-        
-        # Actualizamos la contraseña solo si se proporcionó una nueva
-        password = validated_data.pop('password', None)
-        user = instance.usuario
-        if password:
-            user.set_password(password)
-        
-        # Actualizamos los campos del User
-        if user_data:
-            for attr, value in user_data.items():
-                setattr(user, attr, value)
-        user.save()
-
-        # El 'username' no se puede cambiar, así que lo quitamos si viene
-        validated_data.pop('username', None)
-
-        # Usamos la lógica de actualización por defecto para los campos restantes del Empleado
-        return super().update(instance, validated_data)
-
-class EmpleadoReadSerializer(serializers.ModelSerializer):
-    """
-    Serializer para LEER (listar/ver) empleados.
-    Muestra los objetos anidados para las relaciones.
-    """
-    usuario = UsuarioSerializer(read_only=True)
-
-    class Meta:
-        model = Empleado
-        fields = '__all__'
-        depth = 1 # depth = 1 es perfecto para la lectura
-
-class ActivoFijoWriteSerializer(serializers.ModelSerializer):
-    empresa = serializers.PrimaryKeyRelatedField(queryset=Empresa.objects.all())
-    estado = serializers.PrimaryKeyRelatedField(queryset=Estado.objects.all())
-    categoria = serializers.PrimaryKeyRelatedField(queryset=CategoriaActivo.objects.all())
-    ubicacion = serializers.PrimaryKeyRelatedField(queryset=Ubicacion.objects.all())
-    class Meta:
-        model = ActivoFijo
-        fields = ['id', 'nombre', 'codigo_interno', 'fecha_adquisicion', 'valor_actual', 'vida_util', 'empresa', 'estado', 'categoria', 'ubicacion']
-
-class ActivoFijoReadSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = ActivoFijo # <- Asegúrate que el modelo sea ActivoFijo
-        fields = '__all__'
-        depth = 1
-
-class DetallePresupuestoWriteSerializer(serializers.ModelSerializer):
-    """Serializer para CREAR detalles de presupuesto. Acepta IDs."""
-    presupuesto = serializers.PrimaryKeyRelatedField(queryset=Presupuesto.objects.all())
-    categoria_activo = serializers.PrimaryKeyRelatedField(queryset=CategoriaActivo.objects.all())
-
-    class Meta:
-        model = DetallePresupuesto
-        fields = ['id', 'presupuesto', 'categoria_activo', 'monto_asignado', 'fecha']
-
-class DetallePresupuestoReadSerializer(serializers.ModelSerializer):
-    """Serializer para LEER detalles de presupuesto. Muestra objetos anidados."""
-    class Meta:
-        model = DetallePresupuesto
-        fields = '__all__'
-        depth = 1
-
-class RevalorizacionActivosWriteSerializer(serializers.ModelSerializer):
-    activo_fijo = serializers.PrimaryKeyRelatedField(queryset=ActivoFijo.objects.all())
-    class Meta:
-        model = RevalorizacionActivos
-        fields = ['id', 'activo_fijo', 'fecha', 'nuevo_valor', 'detalle']
-
-class RevalorizacionActivosReadSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = RevalorizacionActivos 
-        fields = '__all__'
-        depth = 1
-
-# --- Serializers para las demás tablas (CRUD general) ---
+        read_only_fields = ('empresa',)
 
 class EstadoSerializer(serializers.ModelSerializer):
     class Meta:
         model = Estado
         fields = '__all__'
+        read_only_fields = ('empresa',)
 
 class CategoriaActivoSerializer(serializers.ModelSerializer):
     class Meta:
         model = CategoriaActivo
         fields = '__all__'
+        read_only_fields = ('empresa',)
 
 class UbicacionSerializer(serializers.ModelSerializer):
     class Meta:
         model = Ubicacion
         fields = '__all__'
+        read_only_fields = ('empresa',)
 
-class ActivoFijoSerializer(serializers.ModelSerializer):
-    revalorizacionactivos_set = RevalorizacionActivosReadSerializer(many=True, read_only=True)
-    
+class ActivoFijoWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = ActivoFijo
         fields = '__all__'
-        depth = 1 # Muestra detalles de Empresa, Estado, Categoria y Ubicacion
+        read_only_fields = ('empresa',)
+
+class ActivoFijoReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ActivoFijo
+        fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
+
+class PresupuestoSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Presupuesto
+        fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
+
+class DetallePresupuestoWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DetallePresupuesto
+        fields = '__all__'
+        read_only_fields = ('empresa',)
+
+class DetallePresupuestoReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = DetallePresupuesto
+        fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
+
+class RevalorizacionActivosWriteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RevalorizacionActivos
+        fields = '__all__'
+        read_only_fields = ('empresa',)
+
+class RevalorizacionActivosReadSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = RevalorizacionActivos
+        fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
+
+# --- Serializers Simples para el resto de modelos ---
 
 class InventarioSerializer(serializers.ModelSerializer):
     class Meta:
         model = Inventario
         fields = '__all__'
-        depth = 1 # Muestra detalles del Activo Fijo
+        depth = 1
+        read_only_fields = ('empresa',)
 
 class MovimientosInventarioSerializer(serializers.ModelSerializer):
     class Meta:
         model = MovimientosInventario
         fields = '__all__'
-
-class PresupuestoSerializer(serializers.ModelSerializer):
-    """
-    Serializer para Presupuestos que incluye sus detalles (asignaciones) anidados.
-    """
-    detallepresupuesto_set = DetallePresupuestoReadSerializer(many=True, read_only=True)
-
-    class Meta:
-        model = Presupuesto
-        fields = [
-            'id', 'descripcion', 'fecha_inicio', 'fecha_fin', 
-            'monto_total', 'empresa', 'detallepresupuesto_set'
-        ]
-        # Usamos depth = 1 para que 'empresa' también se muestre como un objeto.
         depth = 1
-
-class DetallePresupuestoSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = DetallePresupuesto
-        fields = '__all__'
-        depth = 1 # Muestra detalles del Presupuesto y Categoria
+        read_only_fields = ('empresa',)
 
 class ContratosProveedoresSerializer(serializers.ModelSerializer):
     class Meta:
         model = ContratosProveedores
         fields = '__all__'
-        depth = 1 # Muestra detalles del Proveedor, Empleado y Activo
+        depth = 1
+        read_only_fields = ('empresa',)
 
 class AuditoriaSerializer(serializers.ModelSerializer):
     class Meta:
         model = Auditoria
         fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
 
 class ReporteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Reporte
         fields = '__all__'
-
-class RevalorizacionActivosSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = RevalorizacionActivos
-        fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
 
 class TipoDepreciacionSerializer(serializers.ModelSerializer):
     class Meta:
         model = TipoDepreciacion
         fields = '__all__'
+        read_only_fields = ('empresa',)
 
 class DepreciacionActivosSerializer(serializers.ModelSerializer):
     class Meta:
         model = DepreciacionActivos
         fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
+
+class DivisasSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Divisas
+        fields = '__all__'
+        read_only_fields = ('empresa',)
 
 class DisposicionActivosSerializer(serializers.ModelSerializer):
     class Meta:
         model = DisposicionActivos
         fields = '__all__'
+        depth = 1
+        read_only_fields = ('empresa',)
 
 class ImpuestosSerializer(serializers.ModelSerializer):
     class Meta:
         model = Impuestos
         fields = '__all__'
+        read_only_fields = ('empresa',)

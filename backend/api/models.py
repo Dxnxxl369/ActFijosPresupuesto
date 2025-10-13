@@ -1,299 +1,297 @@
+# backend/api/models.py
+import uuid
 from django.db import models
 from django.contrib.auth.models import User
 
-# --- Modelos de Configuración y Entidades Principales ---
-
+# ===================================================================
+# MODELO TENANT (CLIENTE SAAS)
+# ===================================================================
 class Empresa(models.Model):
-    nombre = models.CharField(max_length=150, verbose_name="Nombre de la Empresa")
-    nit = models.IntegerField(unique=True, verbose_name="NIT")
-    direccion = models.CharField(max_length=255, verbose_name="Dirección")
-    email = models.EmailField(unique=True, verbose_name="Email")
-    telefono = models.IntegerField(verbose_name="Teléfono")
-
-    class Meta:
-        verbose_name = "Empresa"
-        verbose_name_plural = "Empresas"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    nombre = models.CharField(max_length=100, unique=True)
+    nit = models.CharField(max_length=20, unique=True)
+    direccion = models.CharField(max_length=255)
+    telefono = models.CharField(max_length=20)
+    email = models.EmailField(max_length=100)
+    fecha_creacion = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
         return self.nombre
 
+# ===================================================================
+# MODELOS DE GESTIÓN DE USUARIOS Y ROLES (POR EMPRESA)
+# ===================================================================
 class Departamento(models.Model):
-    nombre = models.CharField(max_length=100, verbose_name="Nombre del Departamento")
-    descripcion = models.TextField(verbose_name="Descripción", blank=True, null=True)
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='departamentos')
+    nombre = models.CharField(max_length=100)
+    descripcion = models.TextField(blank=True, null=True)
 
     class Meta:
-        verbose_name = "Departamento"
-        verbose_name_plural = "Departamentos"
+        unique_together = ('empresa', 'nombre')
 
     def __str__(self):
-        return self.nombre
+        return f"{self.nombre} ({self.empresa.nombre})"
 
 class Permisos(models.Model):
-    nombre = models.CharField(max_length=100, unique=True, verbose_name="Nombre del Permiso")
-    descripcion = models.TextField(verbose_name="Descripción", blank=True, null=True)
-
-    class Meta:
-        verbose_name = "Permiso"
-        verbose_name_plural = "Permisos"
+    # Los permisos son globales para el sistema, no por empresa.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    nombre = models.CharField(max_length=100, unique=True) # ej: 'gestionar_activos'
+    descripcion = models.TextField()
 
     def __str__(self):
         return self.nombre
 
 class Roles(models.Model):
-    nombre = models.CharField(max_length=100, unique=True, verbose_name="Nombre del Rol")
-    permisos = models.ManyToManyField(Permisos, verbose_name="Permisos", blank=True)
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='roles')
+    nombre = models.CharField(max_length=100)
+    permisos = models.ManyToManyField(Permisos)
 
     class Meta:
-        verbose_name = "Rol"
-        verbose_name_plural = "Roles"
+        unique_together = ('empresa', 'nombre')
 
     def __str__(self):
-        return self.nombre
+        return f"{self.nombre} ({self.empresa.nombre})"
 
 class Cargo(models.Model):
-    nombre = models.CharField(max_length=100, verbose_name="Nombre del Cargo")
-    sueldo = models.DecimalField(max_digits=10, decimal_places=2, verbose_name="Sueldo")
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='cargos')
+    nombre = models.CharField(max_length=100)
+    descripcion = models.TextField(blank=True, null=True)
 
     class Meta:
-        verbose_name = "Cargo"
-        verbose_name_plural = "Cargos"
+        unique_together = ('empresa', 'nombre')
 
     def __str__(self):
-        return self.nombre
+        return f"{self.nombre} ({self.empresa.nombre})"
 
 class Empleado(models.Model):
-    usuario = models.OneToOneField(User, on_delete=models.CASCADE, verbose_name="Usuario de Sistema")
-    ci = models.IntegerField(unique=True, verbose_name="Cédula de Identidad")
-    apellido_p = models.CharField(max_length=50, verbose_name="Apellido Paterno")
-    apellido_m = models.CharField(max_length=50, verbose_name="Apellido Materno")
-    direccion = models.CharField(max_length=255, verbose_name="Dirección")
-    telefono = models.IntegerField(verbose_name="Teléfono")
-    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT, verbose_name="Empresa")
-    departamento = models.ForeignKey(Departamento, on_delete=models.PROTECT, verbose_name="Departamento")
-    cargo = models.ForeignKey(Cargo, on_delete=models.PROTECT, verbose_name="Cargo")
-    rol = models.ForeignKey(Roles, on_delete=models.PROTECT, verbose_name="Rol")
-
-    class Meta:
-        verbose_name = "Empleado"
-        verbose_name_plural = "Empleados"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    usuario = models.OneToOneField(User, on_delete=models.CASCADE)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='empleados')
+    ci = models.CharField(max_length=20)
+    apellido_p = models.CharField(max_length=100)
+    apellido_m = models.CharField(max_length=100)
+    direccion = models.CharField(max_length=255)
+    telefono = models.CharField(max_length=20)
+    sueldo = models.DecimalField(max_digits=10, decimal_places=2)
+    id_cargo = models.ForeignKey(Cargo, on_delete=models.SET_NULL, null=True, blank=True)
+    id_departamento = models.ForeignKey(Departamento, on_delete=models.SET_NULL, null=True, blank=True)
+    roles = models.ManyToManyField(Roles)
 
     def __str__(self):
-        # Asumimos que el nombre del empleado está en el campo 'first_name' del modelo User
-        return f"{self.usuario.first_name} {self.apellido_p}"
+        return f"{self.usuario.first_name} {self.apellido_p} ({self.empresa.nombre})"
 
+# ===================================================================
+# MODELOS DE ACTIVOS FIJOS (POR EMPRESA)
+# ===================================================================
 class Proveedor(models.Model):
-    nombre = models.CharField(max_length=150, verbose_name="Nombre del Proveedor")
-    nit = models.CharField(max_length=20, unique=True, verbose_name="NIT")
-    direccion = models.CharField(max_length=255, verbose_name="Dirección", blank=True, null=True)
-    email = models.EmailField(verbose_name="Email", blank=True, null=True)
-    pais = models.CharField(max_length=50, verbose_name="País", blank=True, null=True)
-    estado = models.CharField(max_length=10, default='activo', verbose_name="Estado")
-    
-    class Meta:
-        verbose_name = "Proveedor"
-        verbose_name_plural = "Proveedores"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='proveedores')
+    nombre = models.CharField(max_length=100)
+    nit = models.CharField(max_length=20)
+    email = models.EmailField(max_length=100, blank=True, null=True)
+    telefono = models.CharField(max_length=20, blank=True, null=True)
+    pais = models.CharField(max_length=50)
+    direccion = models.CharField(max_length=255, blank=True, null=True)
+    estado = models.CharField(max_length=20, default='activo')
 
     def __str__(self):
-        return self.nombre
-
-# --- Modelos relacionados a Activos Fijos ---
+        return f"{self.nombre} ({self.empresa.nombre})"
 
 class Estado(models.Model):
-    nombre = models.CharField(max_length=50, verbose_name="Nombre del Estado")
-    class Meta:
-        verbose_name = "Estado"
-        verbose_name_plural = "Estados"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='estados_activos')
+    nombre = models.CharField(max_length=50)
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return self.nombre
 
 class CategoriaActivo(models.Model):
-    nombre = models.CharField(max_length=100, verbose_name="Nombre de Categoría")
-    descripcion = models.TextField(verbose_name="Descripción", blank=True, null=True)
-    class Meta:
-        verbose_name = "Categoría de Activo"
-        verbose_name_plural = "Categorías de Activos"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='categorias_activos')
+    nombre = models.CharField(max_length=100)
+    descripcion = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return self.nombre
 
 class Ubicacion(models.Model):
-    nombre = models.CharField(max_length=100, verbose_name="Nombre de Ubicación")
-    direccion = models.CharField(max_length=255, verbose_name="Dirección", blank=True, null=True)
-    descripcion = models.TextField(verbose_name="Descripción", blank=True, null=True)
-    class Meta:
-        verbose_name = "Ubicación"
-        verbose_name_plural = "Ubicaciones"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='ubicaciones')
+    nombre = models.CharField(max_length=100)
+    direccion = models.CharField(max_length=255, blank=True, null=True)
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return self.nombre
 
 class ActivoFijo(models.Model):
-    nombre = models.CharField(max_length=150, verbose_name="Nombre del Activo")
-    codigo_interno = models.IntegerField(unique=True, verbose_name="Código Interno")
-    fecha_adquisicion = models.DateField(verbose_name="Fecha de Adquisición")
-    valor_actual = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Valor Actual")
-    vida_util = models.IntegerField(verbose_name="Vida Útil (años)")
-    empresa = models.ForeignKey(Empresa, on_delete=models.PROTECT, verbose_name="Empresa")
-    estado = models.ForeignKey(Estado, on_delete=models.PROTECT, verbose_name="Estado")
-    categoria = models.ForeignKey(CategoriaActivo, on_delete=models.PROTECT, verbose_name="Categoría")
-    ubicacion = models.ForeignKey(Ubicacion, on_delete=models.PROTECT, verbose_name="Ubicación")
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='activos_fijos')
+    nombre = models.CharField(max_length=100)
+    codigo_interno = models.CharField(max_length=50, unique=True)
+    fecha_adquisicion = models.DateField()
+    valor_actual = models.DecimalField(max_digits=12, decimal_places=2)
+    vida_util = models.IntegerField() # En años
+    id_cat = models.ForeignKey(CategoriaActivo, on_delete=models.PROTECT)
+    id_estado = models.ForeignKey(Estado, on_delete=models.PROTECT)
+    id_ubicacion = models.ForeignKey(Ubicacion, on_delete=models.PROTECT)
+    id_proveedor = models.ForeignKey(Proveedor, on_delete=models.SET_NULL, null=True, blank=True)
 
-    class Meta:
-        verbose_name = "Activo Fijo"
-        verbose_name_plural = "Activos Fijos"
-    def __str__(self):
-        return f"{self.nombre} ({self.codigo_interno})"
-
-class Inventario(models.Model):
-    activo_fijo = models.OneToOneField(ActivoFijo, on_delete=models.CASCADE, primary_key=True, verbose_name="Activo Fijo")
-    cantidad = models.IntegerField(verbose_name="Cantidad")
-    class Meta:
-        verbose_name = "Inventario"
-        verbose_name_plural = "Inventarios"
-    def __str__(self):
-        return f"Inventario de {self.activo_fijo.nombre}"
-
-class MovimientosInventario(models.Model):
-    inventario = models.ForeignKey(Inventario, on_delete=models.CASCADE, verbose_name="Inventario")
-    fecha = models.DateField(auto_now_add=True, verbose_name="Fecha")
-    tipo_movimiento = models.CharField(max_length=50, verbose_name="Tipo de Movimiento")
-    cantidad = models.IntegerField(verbose_name="Cantidad")
-    descripcion = models.TextField(verbose_name="Descripción")
-    class Meta:
-        verbose_name = "Movimiento de Inventario"
-        verbose_name_plural = "Movimientos de Inventario"
-    def __str__(self):
-        return f"{self.tipo_movimiento} en {self.inventario.activo_fijo.nombre}"
-
-# --- Modelos relacionados a Presupuestos y Contratos ---
-
-class Presupuesto(models.Model):
-    descripcion = models.CharField(max_length=255, verbose_name="Descripción")
-    fecha_inicio = models.DateField(verbose_name="Fecha de Inicio")
-    fecha_fin = models.DateField(verbose_name="Fecha de Fin")
-    monto_total = models.DecimalField(max_digits=15, decimal_places=2, verbose_name="Monto Total")
-    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, verbose_name="Empresa")
-
-    class Meta:
-        verbose_name = "Presupuesto"
-        verbose_name_plural = "Presupuestos"
-    def __str__(self):
-        return self.descripcion
-
-class DetallePresupuesto(models.Model):
-    presupuesto = models.ForeignKey(Presupuesto, on_delete=models.CASCADE, verbose_name="Presupuesto")
-    categoria_activo = models.ForeignKey(CategoriaActivo, on_delete=models.PROTECT, verbose_name="Categoría de Activo")
-    fecha = models.DateField(verbose_name="Fecha")
-    monto_asignado = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Monto Asignado")
-    class Meta:
-        verbose_name = "Detalle de Presupuesto"
-        verbose_name_plural = "Detalles de Presupuesto"
-    def __str__(self):
-        return f"Detalle de {self.presupuesto.descripcion} para {self.categoria_activo.nombre}"
-
-class ContratosProveedores(models.Model):
-    proveedor = models.ForeignKey(Proveedor, on_delete=models.PROTECT, verbose_name="Proveedor")
-    empleado = models.ForeignKey(Empleado, on_delete=models.PROTECT, verbose_name="Empleado Responsable")
-    activo_fijo = models.ForeignKey(ActivoFijo, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="Activo Fijo Relacionado")
-    condiciones = models.TextField(verbose_name="Condiciones")
-    fecha_inicio = models.DateField(verbose_name="Fecha de Inicio")
-    fecha_final = models.DateField(verbose_name="Fecha Final")
-    cantidad = models.IntegerField(verbose_name="Cantidad")
-    monto = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Monto")
-    estado = models.CharField(max_length=50, verbose_name="Estado del Contrato")
-    class Meta:
-        verbose_name = "Contrato con Proveedor"
-        verbose_name_plural = "Contratos con Proveedores"
-    def __str__(self):
-        return f"Contrato con {self.proveedor.nombre}"
-
-# --- Modelos de Gestión (Auditoría, Reportes, etc.) ---
-
-class Auditoria(models.Model):
-    empleado = models.ForeignKey(Empleado, on_delete=models.PROTECT, verbose_name="Empleado que realiza")
-    accion = models.CharField(max_length=100, verbose_name="Acción Realizada")
-    detalle = models.TextField(verbose_name="Detalle")
-    fecha_limite = models.DateField(verbose_name="Fecha Límite")
-    area_afectada = models.CharField(max_length=100, verbose_name="Área Afectada")
-    class Meta:
-        verbose_name = "Auditoría"
-        verbose_name_plural = "Auditorías"
-    def __str__(self):
-        return f"Auditoría: {self.accion} por {self.empleado}"
-
-class Reporte(models.Model):
-    empleado = models.ForeignKey(Empleado, on_delete=models.PROTECT, verbose_name="Empleado que genera")
-    nombre = models.CharField(max_length=150, verbose_name="Nombre del Reporte")
-    tipo_reporte = models.CharField(max_length=50, verbose_name="Tipo de Reporte")
-    fecha = models.DateField(auto_now_add=True, verbose_name="Fecha de Generación")
-    descripcion = models.TextField(verbose_name="Descripción")
-    class Meta:
-        verbose_name = "Reporte"
-        verbose_name_plural = "Reportes"
     def __str__(self):
         return self.nombre
 
-# --- Modelos de Ciclo de Vida del Activo ---
+# ... (Resto de modelos con la misma lógica de UUID y empresa)
+
+# ... (Aquí irían Inventario, MovimientosInventario, Presupuesto, etc., todos con UUID y ForeignKey a Empresa)
+
+# Aquí te completo algunos modelos más como ejemplo, el resto siguen el mismo patrón:
+
+class Presupuesto(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='presupuestos')
+    id_departamento = models.ForeignKey(Departamento, on_delete=models.CASCADE)
+    monto = models.DecimalField(max_digits=15, decimal_places=2)
+    fecha = models.DateField()
+    descripcion = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"Presupuesto {self.id_departamento.nombre} - {self.fecha}"
+
+class DetallePresupuesto(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE)
+    id_presupuesto = models.ForeignKey(Presupuesto, on_delete=models.CASCADE, related_name='detalles')
+    monto = models.DecimalField(max_digits=12, decimal_places=2)
+    detalle = models.TextField()
+
+    def __str__(self):
+        return f"Detalle de {self.id_presupuesto}"
+
+class Divisas(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='divisas')
+    nombre = models.CharField(max_length=50)
+    simbolo = models.CharField(max_length=5)
+    tasa_cambio = models.DecimalField(max_digits=10, decimal_places=4)
+
+    def __str__(self):
+        return self.nombre
+
+class Inventario(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='inventarios')
+    id_activo = models.OneToOneField(ActivoFijo, on_delete=models.CASCADE)
+    cantidad = models.IntegerField()
+    fecha_inventario = models.DateField(auto_now=True)
+    detalle = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"Inventario de {self.id_activo.nombre}"
+
+class MovimientosInventario(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='movimientos_inventario')
+    id_inventario = models.ForeignKey(Inventario, on_delete=models.CASCADE)
+    tipo_movimiento = models.CharField(max_length=50) # (Ej: 'entrada', 'salida', 'ajuste')
+    cantidad = models.IntegerField()
+    fecha = models.DateTimeField(auto_now_add=True)
+    descripcion = models.TextField(blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.tipo_movimiento} de {self.id_inventario.id_activo.nombre}"
+
+class ContratosProveedores(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='contratos')
+    id_proveedor = models.ForeignKey(Proveedor, on_delete=models.CASCADE)
+    fecha_inicio = models.DateField()
+    fecha_fin = models.DateField()
+    monto = models.DecimalField(max_digits=12, decimal_places=2)
+    condiciones = models.TextField()
+    estado = models.CharField(max_length=20, default='activo') # (Ej: 'activo', 'vencido', 'cancelado')
+
+    def __str__(self):
+        return f"Contrato con {self.id_proveedor.nombre}"
+
+class Auditoria(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='auditorias')
+    id_empleado = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True)
+    fecha = models.DateTimeField(auto_now_add=True)
+    accion = models.CharField(max_length=255) # (Ej: 'Creación de Activo Fijo ID: xxx')
+    area_afectada = models.CharField(max_length=100)
+    detalle = models.TextField()
+
+    def __str__(self):
+        return f"Auditoría: {self.accion} por {self.id_empleado}"
+
+class Reporte(models.Model):
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='reportes')
+    id_empleado = models.ForeignKey(Empleado, on_delete=models.SET_NULL, null=True)
+    nombre = models.CharField(max_length=100)
+    tipo_reporte = models.CharField(max_length=50)
+    fecha = models.DateTimeField(auto_now_add=True)
+    detalle = models.TextField() # Podría ser un JSON con la configuración del reporte
+
+    def __str__(self):
+        return self.nombre
 
 class RevalorizacionActivos(models.Model):
-    activo_fijo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE, verbose_name="Activo Fijo")
-    fecha = models.DateField(verbose_name="Fecha de Revalorización")
-    nuevo_valor = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Nuevo Valor")
-    detalle = models.TextField(verbose_name="Detalle")
-    class Meta:
-        verbose_name = "Revalorización de Activo"
-        verbose_name_plural = "Revalorizaciones de Activos"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='revalorizaciones')
+    activo_fijo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE)
+    fecha = models.DateField()
+    nuevo_valor = models.DecimalField(max_digits=12, decimal_places=2)
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return f"Revalorización de {self.activo_fijo.nombre}"
 
 class TipoDepreciacion(models.Model):
-    nombre = models.CharField(max_length=100, verbose_name="Nombre del Tipo")
-    detalle = models.TextField(verbose_name="Detalle", blank=True, null=True)
-    class Meta:
-        verbose_name = "Tipo de Depreciación"
-        verbose_name_plural = "Tipos de Depreciación"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='tipos_depreciacion')
+    nombre = models.CharField(max_length=100) # (Ej: 'Lineal', 'Suma de dígitos')
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return self.nombre
 
 class DepreciacionActivos(models.Model):
-    activo_fijo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE, verbose_name="Activo Fijo")
-    tipo_depreciacion = models.ForeignKey(TipoDepreciacion, on_delete=models.PROTECT, verbose_name="Tipo de Depreciación")
-    fecha = models.DateField(verbose_name="Fecha de Depreciación")
-    monto_depreciado = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Monto Depreciado")
-    class Meta:
-        verbose_name = "Depreciación de Activo"
-        verbose_name_plural = "Depreciaciones de Activos"
-    def __str__(self):
-        return f"Depreciación de {self.activo_fijo.nombre}"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='depreciaciones')
+    id_activo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE)
+    id_tipo = models.ForeignKey(TipoDepreciacion, on_delete=models.PROTECT)
+    fecha = models.DateField()
+    monto = models.DecimalField(max_digits=12, decimal_places=2)
+    detalle = models.TextField(blank=True, null=True)
 
-class Divisas(models.Model):
-    nombre = models.CharField(max_length=50, verbose_name="Nombre de la Divisa")
-    codigo = models.CharField(max_length=3, verbose_name="Código")
-    simbolo = models.CharField(max_length=5, verbose_name="Símbolo")
-    tasa_cambio = models.DecimalField(max_digits=10, decimal_places=6, verbose_name="Tasa de Cambio")
-    class Meta:
-        verbose_name = "Divisa"
-        verbose_name_plural = "Divisas"
     def __str__(self):
-        return f"{self.nombre} ({self.codigo})"
+        return f"Depreciación de {self.id_activo.nombre} - {self.fecha}"
 
 class DisposicionActivos(models.Model):
-    activo_fijo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE, verbose_name="Activo Fijo")
-    divisa = models.ForeignKey(Divisas, on_delete=models.PROTECT, verbose_name="Divisa")
-    fecha = models.DateField(verbose_name="Fecha de Disposición")
-    motivo = models.CharField(max_length=255, verbose_name="Motivo")
-    valor_disposicion = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Valor de Disposición")
-    detalle = models.TextField(verbose_name="Detalle")
-    class Meta:
-        verbose_name = "Disposición de Activo"
-        verbose_name_plural = "Disposiciones de Activos"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='disposiciones')
+    id_activo = models.ForeignKey(ActivoFijo, on_delete=models.CASCADE)
+    motivo = models.CharField(max_length=100) # (Ej: 'Venta', 'Baja por daño')
+    fecha = models.DateField()
+    valor_disposicion = models.DecimalField(max_digits=12, decimal_places=2)
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
-        return f"Disposición de {self.activo_fijo.nombre}"
+        return f"Disposición de {self.id_activo.nombre}"
 
 class Impuestos(models.Model):
-    disposicion_activo = models.ForeignKey(DisposicionActivos, on_delete=models.CASCADE, verbose_name="Disposición de Activo")
-    nombre = models.CharField(max_length=100, verbose_name="Nombre del Impuesto")
-    cantidad = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="Cantidad")
-    class Meta:
-        verbose_name = "Impuesto"
-        verbose_name_plural = "Impuestos"
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    empresa = models.ForeignKey(Empresa, on_delete=models.CASCADE, related_name='impuestos')
+    nombre = models.CharField(max_length=100)
+    cantidad = models.DecimalField(max_digits=5, decimal_places=2) # (Ej: 13.00 para 13%)
+    detalle = models.TextField(blank=True, null=True)
+
     def __str__(self):
         return self.nombre
+
